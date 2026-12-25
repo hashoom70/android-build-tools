@@ -11,11 +11,11 @@ jobs:
   backup:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      GIT_LFS_SKIP_SMUDGE: "1" # git archive runs the LFS filter; keep pointers so missing objects don't break it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
-        env:
-          GIT_LFS_SKIP_SMUDGE: "1" # LFS files stay as pointers; missing objects must not break a backup
       - name: Compress selected path
         if: inputs.path != ''
         env:
