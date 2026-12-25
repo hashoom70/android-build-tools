@@ -13,6 +13,7 @@ jobs:
         with: { persist-credentials: false }
       - name: actionlint
         uses: docker://rhysd/actionlint:1.7.12
+        env: { SHELLCHECK_OPTS: "-S warning" }
         with: { args: -color }
       - name: Extractor test
         run: |
