@@ -1,0 +1,1 @@
+{ "name": "fixture", "version": "1.0.0", "scripts": { "test": "node -e \"process.exit(0)\"", "build": "mkdir -p dist && echo ok > dist/out.txt" } }

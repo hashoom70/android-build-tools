@@ -30,3 +30,11 @@ jobs:
     needs: lint
     uses: ./.github/workflows/extract.yml
     with: { archive: test/sample.zip }
+  python:
+    needs: lint
+    uses: ./.github/workflows/python.yml
+    with: { working-directory: test/python }
+  node:
+    needs: lint
+    uses: ./.github/workflows/node.yml
+    with: { working-directory: test/node, artifact-path: test/node/dist }

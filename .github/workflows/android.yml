@@ -183,7 +183,10 @@ jobs:
             mapfile -t files < <(printf '%s\n' "${files[@]}" | grep -E '/flutter-apk/|\.aab$')
           fi
           [ "${#files[@]}" -gt 0 ] || { echo "::error::Build finished but no APK/AAB was produced"; exit 1; }
-          for f in "${files[@]}"; do cp "$f" "$out/"; done
+          for f in "${files[@]}"; do
+            dup=0; for g in "$out"/*; do [ -f "$g" ] && cmp -s "$f" "$g" && dup=1; done
+            [ "$dup" = 1 ] || cp "$f" "$out/"
+          done
           echo "OUT_DIR=$out" >> "$GITHUB_ENV"
           ls -l "$out"
 
