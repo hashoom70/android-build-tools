@@ -5,4 +5,4 @@ permissions:
   contents: read
 jobs:
   python:
-    uses: hashoom70/android-build-tools/.github/workflows/python.yml@33f8c4f9a8ed54e040bf77095c1f68418fe7e53e # v1.0.0
+    uses: hashoom70/android-build-tools/.github/workflows/python.yml@33f8c4f9a8ed54e040bf77095c1f68418fe7e53e
