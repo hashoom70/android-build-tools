@@ -1,0 +1,8 @@
+# Copy to .github/workflows/node.yml
+name: node
+on: { workflow_dispatch: }
+permissions:
+  contents: read
+jobs:
+  node:
+    uses: hashoom70/android-build-tools/.github/workflows/node.yml@33f8c4f9a8ed54e040bf77095c1f68418fe7e53e # v1.0.0

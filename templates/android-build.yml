@@ -1,0 +1,25 @@
+# Copy to .github/workflows/android-build.yml in any Android / Flutter / Capacitor repository.
+name: Android build
+on:
+  workflow_dispatch:
+    inputs:
+      build-type: { type: choice, options: [debug, release], default: debug }
+      outputs:    { type: choice, options: [apk, aab, both], default: apk }
+permissions:
+  contents: read
+jobs:
+  android:
+    uses: hashoom70/android-build-tools/.github/workflows/android.yml@33f8c4f9a8ed54e040bf77095c1f68418fe7e53e # v1.0.0
+    with:
+      build-type: ${{ inputs.build-type }}
+      outputs: ${{ inputs.outputs }}
+      # java-version: "17"
+      # flutter-version: "3.47.9"
+      # gradle-module: app
+      # flavor: ""
+      # test-command: ""
+    secrets:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
