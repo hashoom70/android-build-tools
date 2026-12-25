@@ -1,0 +1,8 @@
+name: tmp extract-commit test
+on: { push: { branches: [ci/extract-test] } }
+permissions:
+  contents: write
+jobs:
+  x:
+    uses: ./.github/workflows/extract-commit.yml
+    with: { archive: test/sample.zip, destination: test/unpacked }
