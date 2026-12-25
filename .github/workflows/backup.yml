@@ -3,6 +3,8 @@ on:
   workflow_call:
     inputs:
       retention-days: { type: number, default: 90 }
+      path:           { type: string, default: "", description: "Empty: full repository backup; otherwise compress this file or folder" }
+      format:         { type: string, default: "zip", description: "zip | tar.gz | 7z (used with path)" }
 permissions:
   contents: read
 jobs:
@@ -12,7 +14,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
+      - name: Compress selected path
+        if: inputs.path != ''
+        env:
+          SRC: ${{ inputs.path }}
+          FMT: ${{ inputs.format }}
+        run: |
+          case "/$SRC/" in //*|*/../*) echo "::error::path must stay inside the repository"; exit 1;; esac
+          [ -e "$SRC" ] || { echo "::error::Path not found: $SRC"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/backup"
+          out="$RUNNER_TEMP/backup/archive.$FMT"
+          case "$FMT" in
+            zip)    zip -qry "$out" "./$SRC" -x './.git/*' ;;
+            tar.gz) tar --exclude=.git -czf "$out" "./$SRC" ;;
+            7z)     7z a -bd "$out" "./$SRC" '-xr!.git' >/dev/null ;;
+            *) echo "::error::format must be zip, tar.gz or 7z"; exit 1 ;;
+          esac
       - name: Bundle full history
+        if: inputs.path == ''
         run: |
           mkdir -p "$RUNNER_TEMP/backup"
           git bundle create "$RUNNER_TEMP/backup/repo.bundle" --all
@@ -20,6 +39,6 @@ jobs:
           git archive --format=tar.gz -o "$RUNNER_TEMP/backup/source.tar.gz" HEAD
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ github.event.repository.name }}-backup-${{ github.run_number }}
+          name: ${{ github.event.repository.name }}-backup-${{ github.run_number }}${{ inputs.path != '' && format('-{0}', inputs.format) || '' }}
           path: ${{ runner.temp }}/backup
           retention-days: ${{ inputs.retention-days }}

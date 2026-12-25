@@ -21,6 +21,8 @@ jobs:
           echo ok > a.txt && zip -q good.zip a.txt && tar czf good.tar.gz a.txt
           python3 -I "$GITHUB_WORKSPACE/scripts/safe_extract.py" good.zip z && grep -q ok z/a.txt
           python3 -I "$GITHUB_WORKSPACE/scripts/safe_extract.py" good.tar.gz t && grep -q ok t/a.txt
+          7z a -bd good.7z a.txt >/dev/null
+          python3 -I "$GITHUB_WORKSPACE/scripts/safe_extract.py" good.7z s && grep -q ok s/a.txt
           python3 -I -c "import zipfile; zipfile.ZipFile('bad.zip','w').writestr('../evil','x')"
           if python3 -I "$GITHUB_WORKSPACE/scripts/safe_extract.py" bad.zip b; then echo "unsafe archive accepted"; exit 1; fi
   backup:
@@ -38,3 +40,9 @@ jobs:
     needs: lint
     uses: ./.github/workflows/node.yml
     with: { working-directory: test/node, artifact-path: test/node/dist }
+  compress:
+    needs: lint
+    strategy:
+      matrix: { format: [zip, tar.gz, 7z] }
+    uses: ./.github/workflows/backup.yml
+    with: { path: test/python, format: "${{ matrix.format }}", retention-days: 1 }
