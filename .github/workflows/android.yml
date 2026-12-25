@@ -1,0 +1,287 @@
+# Reusable Android builder: Gradle (Java/Kotlin), Flutter, Capacitor.
+name: Android build (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      project-type:      { type: string, default: auto, description: "auto | gradle | flutter | capacitor" }
+      build-type:        { type: string, default: debug, description: "debug | release" }
+      outputs:           { type: string, default: apk, description: "apk | aab | both" }
+      working-directory: { type: string, default: ".", description: "Project root inside the repository" }
+      java-version:      { type: string, default: "", description: "Empty: vars.BUILD_JAVA_VERSION, then 21 (Capacitor) or 17" }
+      flutter-version:   { type: string, default: "", description: "Empty: vars.BUILD_FLUTTER_VERSION, then .fvmrc, then stable" }
+      node-version:      { type: string, default: "", description: "Empty: vars.BUILD_NODE_VERSION, then 24" }
+      gradle-module:     { type: string, default: "", description: "Gradle module to build, e.g. app" }
+      flavor:            { type: string, default: "", description: "Product flavor" }
+      extra-args:        { type: string, default: "", description: "Extra Gradle or Flutter arguments" }
+      pre-build:         { type: string, default: "", description: "Bash run after checkout, before tool setup" }
+      post-deps:         { type: string, default: "", description: "Bash run after dependencies are installed" }
+      test-command:      { type: string, default: "", description: "Bash test command; a failure stops the build" }
+      post-build:        { type: string, default: "", description: "Bash run on the results in $OUT_DIR" }
+      artifact-name:     { type: string, default: "", description: "Empty: <repo>-<build-type>" }
+      retention-days:    { type: number, default: 14 }
+      timeout-minutes:   { type: number, default: 60 }
+    secrets:
+      KEYSTORE_BASE64:   { required: false }
+      KEYSTORE_PASSWORD: { required: false }
+      KEY_ALIAS:         { required: false }
+      KEY_PASSWORD:      { required: false }
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Android ${{ inputs.build-type }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    env:
+      BUILD_TYPE: ${{ inputs.build-type }}
+      OUTPUTS: ${{ inputs.outputs }}
+      FLAVOR: ${{ inputs.flavor }}
+      MODULE: ${{ inputs.gradle-module }}
+      EXTRA_ARGS: ${{ inputs.extra-args }}
+      WORKDIR: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Pre-build hook
+        if: inputs.pre-build != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          HOOK: ${{ inputs.pre-build }}
+        run: bash -eo pipefail -c "$HOOK"
+
+      - name: Detect project
+        id: detect
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          TYPE: ${{ inputs.project-type }}
+          JAVA_IN: ${{ inputs.java-version || vars.BUILD_JAVA_VERSION }}
+          FLUTTER_IN: ${{ inputs.flutter-version || vars.BUILD_FLUTTER_VERSION }}
+          NODE_IN: ${{ inputs.node-version || vars.BUILD_NODE_VERSION }}
+        run: |
+          case "$BUILD_TYPE" in debug|release) ;; *) echo "::error::build-type must be debug or release"; exit 1;; esac
+          case "$OUTPUTS" in apk|aab|both) ;; *) echo "::error::outputs must be apk, aab or both"; exit 1;; esac
+          type="$TYPE"
+          if [ "$type" = auto ]; then
+            if [ -f pubspec.yaml ] && grep -qE '^\s*sdk:\s*flutter' pubspec.yaml; then type=flutter
+            elif ls capacitor.config.* >/dev/null 2>&1; then type=capacitor
+            elif [ -f gradlew ] || ls settings.gradle* >/dev/null 2>&1; then type=gradle
+            else echo "::error::No Flutter, Capacitor or Gradle project found in '$WORKDIR'"; exit 1; fi
+          fi
+          case "$type" in gradle|flutter|capacitor) ;; *) echo "::error::Unknown project-type '$type'"; exit 1;; esac
+          java="$JAVA_IN"
+          if [ -z "$java" ]; then if [ "$type" = capacitor ]; then java=21; else java=17; fi; fi
+          flutter="$FLUTTER_IN"; flutter_source=action
+          if [ "$type" = flutter ]; then
+            if [ -z "$flutter" ] && [ -f .fvmrc ]; then flutter="$(jq -r '.flutter // .flutterSdkVersion // empty' .fvmrc)"; fi
+            if [ -z "$FLUTTER_IN" ] && git config -f .gitmodules --get-regexp path 2>/dev/null | grep -q ' \.flutter$'; then flutter_source=submodule; fi
+          fi
+          {
+            echo "type=$type"; echo "java=$java"; echo "node=${NODE_IN:-24}"
+            echo "flutter=$flutter"; echo "flutter_source=$flutter_source"
+          } >> "$GITHUB_OUTPUT"
+          echo "Project: $type | Java $java | Flutter ${flutter:-stable} ($flutter_source)"
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ steps.detect.outputs.java }}
+          cache: gradle
+
+      - name: Set up Node
+        if: steps.detect.outputs.type == 'capacitor'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.detect.outputs.node }}
+
+      - name: Set up Flutter
+        if: steps.detect.outputs.type == 'flutter' && steps.detect.outputs.flutter_source == 'action'
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: ${{ steps.detect.outputs.flutter }}
+          cache: true
+
+      - name: Set up Flutter from submodule
+        if: steps.detect.outputs.type == 'flutter' && steps.detect.outputs.flutter_source == 'submodule'
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          git submodule update --init --recursive
+          echo "$PWD/.flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          TYPE: ${{ steps.detect.outputs.type }}
+        run: |
+          case "$TYPE" in
+            flutter) flutter --version; flutter pub get ;;
+            capacitor)
+              if [ -f package-lock.json ]; then npm ci; else npm install; fi
+              if jq -e '.scripts.sync' package.json >/dev/null; then npm run sync; else npx --no-install cap sync android; fi ;;
+          esac
+
+      - name: Post-dependencies hook
+        if: inputs.post-deps != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          HOOK: ${{ inputs.post-deps }}
+        run: bash -eo pipefail -c "$HOOK"
+
+      - name: Tests
+        id: tests
+        if: inputs.test-command != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          HOOK: ${{ inputs.test-command }}
+        run: bash -eo pipefail -c "$HOOK"
+
+      - name: Build
+        id: build
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          TYPE: ${{ steps.detect.outputs.type }}
+        run: |
+          set -o pipefail
+          touch "$RUNNER_TEMP/build-start"
+          read -ra extra <<< "$EXTRA_ARGS"
+          log="$RUNNER_TEMP/build.log"
+          if [ "$TYPE" = flutter ]; then
+            args=("--$BUILD_TYPE")
+            [ -n "$FLAVOR" ] && args+=(--flavor "$FLAVOR")
+            [ "$OUTPUTS" != aab ] && flutter build apk "${args[@]}" "${extra[@]}" 2>&1 | tee "$log"
+            [ "$OUTPUTS" != apk ] && flutter build appbundle "${args[@]}" "${extra[@]}" 2>&1 | tee -a "$log"
+          else
+            [ "$TYPE" = capacitor ] && cd android
+            [ -f gradlew ] || { echo "::error::gradlew not found. Commit the Gradle wrapper to the repository."; exit 1; }
+            variant="${FLAVOR^}${BUILD_TYPE^}"
+            prefix=""; [ -n "$MODULE" ] && prefix=":$MODULE:"
+            tasks=()
+            [ "$OUTPUTS" != aab ] && tasks+=("${prefix}assemble$variant")
+            [ "$OUTPUTS" != apk ] && tasks+=("${prefix}bundle$variant")
+            bash ./gradlew --no-daemon --stacktrace "${tasks[@]}" "${extra[@]}" 2>&1 | tee "$log"
+          fi
+          exit 0
+
+      - name: Collect outputs
+        id: collect
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          TYPE: ${{ steps.detect.outputs.type }}
+        run: |
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          mapfile -t files < <(find . -type f \( -name '*.apk' -o -name '*.aab' \) -path '*/build/*outputs/*' \
+            ! -path '*androidTest*' ! -path '*/intermediates/*' -newer "$RUNNER_TEMP/build-start" | sort)
+          # Flutter writes the same APK twice; keep the flutter-apk copy.
+          if [ "$TYPE" = flutter ] && printf '%s\n' "${files[@]}" | grep -q '/flutter-apk/'; then
+            mapfile -t files < <(printf '%s\n' "${files[@]}" | grep -E '/flutter-apk/|\.aab$')
+          fi
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::Build finished but no APK/AAB was produced"; exit 1; }
+          for f in "${files[@]}"; do cp "$f" "$out/"; done
+          echo "OUT_DIR=$out" >> "$GITHUB_ENV"
+          ls -l "$out"
+
+      - name: Sign
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ "$BUILD_TYPE" != release ]; then echo "mode=debug key (debug build)" >> "$GITHUB_OUTPUT"; exit 0; fi
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+          ks="$RUNNER_TEMP/signing.jks"
+          trap 'rm -f "$ks"' EXIT
+          have=0; for v in "$KEYSTORE_BASE64" "$KS_PASS" "$KEY_ALIAS"; do [ -n "$v" ] && have=$((have+1)); done
+          if [ "$have" = 3 ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ks" || { echo "::error::KEYSTORE_BASE64 is not valid base64"; exit 1; }
+            keytool -list -keystore "$ks" -storepass:env KS_PASS -alias "$KEY_ALIAS" >/dev/null \
+              || { echo "::error::Cannot open the keystore: check KEYSTORE_PASSWORD and KEY_ALIAS"; exit 1; }
+            mode="personal key"
+          else
+            [ "$have" != 0 ] && echo "::warning::Signing secrets are incomplete (need KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS)"
+            mode="no personal key"
+          fi
+          for f in "$OUT_DIR"/*.apk; do
+            [ -e "$f" ] || continue
+            if [ "$mode" = "personal key" ]; then
+              "${bt}zipalign" -P 16 -f 4 "$f" "$f.aligned"
+              "${bt}apksigner" sign --ks "$ks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out "$f.signed" "$f.aligned"
+              rm -f "$f" "$f.aligned" "$f.signed.idsig"
+              case "$f" in *-unsigned.apk) new="${f%-unsigned.apk}.apk" ;; *) new="$f" ;; esac
+              mv "$f.signed" "$new"
+              "${bt}apksigner" verify --print-certs "$new" | grep -m1 'SHA-256' || true
+            elif ! "${bt}apksigner" verify "$f" >/dev/null 2>&1; then
+              # Unsigned APKs cannot be installed: sign with a throwaway test key.
+              tk="$RUNNER_TEMP/test.jks"
+              [ -f "$tk" ] || keytool -genkeypair -keystore "$tk" -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 30 -dname CN=CI-Test
+              "${bt}zipalign" -P 16 -f 4 "$f" "$f.aligned"
+              out="${f%.apk}"; out="${out%-unsigned}-testkey.apk"
+              "${bt}apksigner" sign --ks "$tk" --ks-pass pass:android --key-pass pass:android --out "$out" "$f.aligned"
+              rm -f "$f" "$f.aligned" "$out.idsig"
+              echo "::warning::No signing key: $(basename "$out") is signed with a temporary test key and cannot update an earlier install"
+            fi
+          done
+          for f in "$OUT_DIR"/*.aab; do
+            [ -e "$f" ] || continue
+            if [ "$mode" = "personal key" ]; then
+              zip -q -d "$f" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.EC' 'META-INF/*.DSA' >/dev/null 2>&1 || true
+              jarsigner -keystore "$ks" -storepass:env KS_PASS -keypass:env KEY_PASS "$f" "$KEY_ALIAS" >/dev/null
+            else
+              echo "::warning::AAB keeps the project's own signing (possibly none); Google Play needs your upload key"
+            fi
+          done
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      - name: Post-build hook
+        if: inputs.post-build != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          HOOK: ${{ inputs.post-build }}
+        run: bash -eo pipefail -c "$HOOK"
+
+      - name: Upload build
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-name || format('{0}-{1}', github.event.repository.name, inputs.build-type) }}
+          path: ${{ env.OUT_DIR }}
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}
+
+      - name: Upload log on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Summary
+        if: always()
+        env:
+          S_DETECT: ${{ steps.detect.outcome }}
+          S_TESTS: ${{ steps.tests.outcome }}
+          S_BUILD: ${{ steps.build.outcome }}
+          S_COLLECT: ${{ steps.collect.outcome }}
+          S_SIGN: ${{ steps.sign.outcome }}
+          S_UPLOAD: ${{ steps.upload.outcome }}
+          SIGNING: ${{ steps.sign.outputs.mode }}
+          URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          {
+            echo "## Android $BUILD_TYPE"
+            echo "| Step | Result |"; echo "|---|---|"
+            echo "| Detect | $S_DETECT |"; echo "| Tests | $S_TESTS |"; echo "| Build | $S_BUILD |"
+            echo "| Collect | $S_COLLECT |"; echo "| Sign | $S_SIGN (${SIGNING:-n/a}) |"; echo "| Upload | $S_UPLOAD |"
+            if [ -n "${OUT_DIR:-}" ]; then echo; echo '```'; (cd "$OUT_DIR" && sha256sum -- *); echo '```'; fi
+            [ -n "$URL" ] && echo "[Download artifact]($URL)"
+          } >> "$GITHUB_STEP_SUMMARY"

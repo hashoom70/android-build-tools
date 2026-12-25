@@ -1,0 +1,31 @@
+name: Self test
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: actionlint
+        uses: docker://rhysd/actionlint:1.7.12
+        with: { args: -color }
+      - name: Extractor test
+        run: |
+          cd "$RUNNER_TEMP"
+          echo ok > a.txt && zip -q good.zip a.txt && tar czf good.tar.gz a.txt
+          python3 -I "$GITHUB_WORKSPACE/scripts/safe_extract.py" good.zip z && grep -q ok z/a.txt
+          python3 -I "$GITHUB_WORKSPACE/scripts/safe_extract.py" good.tar.gz t && grep -q ok t/a.txt
+          python3 -I -c "import zipfile; zipfile.ZipFile('bad.zip','w').writestr('../evil','x')"
+          if python3 -I "$GITHUB_WORKSPACE/scripts/safe_extract.py" bad.zip b; then echo "unsafe archive accepted"; exit 1; fi
+  backup:
+    needs: lint
+    uses: ./.github/workflows/backup.yml
+  extract:
+    needs: lint
+    uses: ./.github/workflows/extract.yml
+    with: { archive: test/sample.zip }
