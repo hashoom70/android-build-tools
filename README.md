@@ -16,10 +16,15 @@
 |---|---|
 | `android.yml` | APK / AAB، نوع debug یا release، امضای اختیاری |
 | `python.yml`, `node.yml` | نصب، تست، build |
-| `extract.yml` | استخراج zip/tar و تحویل به‌صورت Artifact |
+| `extract.yml` | استخراج zip/tar/7z (نه rar) و تحویل به‌صورت Artifact |
 | `extract-commit.yml` | استخراج و commit در مخزن (نیاز به `contents: write`) |
-| `backup.yml` | git bundle کامل تاریخچه + آرشیو کد |
+| `backup.yml` | پشتیبان کامل (git bundle + آرشیو کد)، یا فشرده‌سازی یک مسیر به zip/tar.gz/7z |
 | `self-test.yml` | آزمایش خود این مخزن |
+
+## پشتیبان و آرشیو در پروژه‌ها
+
+`templates/archive-tools.yml` را کپی کنید. در Actions گزینهٔ **Archive and backup tools** را اجرا و `action` را انتخاب کنید:
+`backup`، `compress`، `extract` (نتیجه در Artifacts)، `extract-and-commit` (در همان شاخه commit می‌کند).
 
 ## ورودی‌های android.yml
 

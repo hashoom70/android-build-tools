@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   android:
-    uses: hashoom70/android-build-tools/.github/workflows/android.yml@33f8c4f9a8ed54e040bf77095c1f68418fe7e53e
+    uses: hashoom70/android-build-tools/.github/workflows/android.yml@1230562a92faf33cff5fcd73856913aadfe55889
     with:
       build-type: ${{ inputs.build-type }}
       outputs: ${{ inputs.outputs }}
